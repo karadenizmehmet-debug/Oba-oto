@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ÖBA Otomatik İlerle
 // @namespace    mehmetkaradeniz
-// @version      1.20
+// @version      1.21
 // @description  Video bitince listedeki sıradaki bölümü açar, soru gelince sesli uyarır.
 // @author       Mehmet Karadeniz, 2026-2027
 // @match        *://*.oba.gov.tr/*
@@ -513,6 +513,22 @@
       'input[type="radio"], input[type="checkbox"], input[type="text"], textarea, [role="radio"], [role="checkbox"]')]
       .some((e) => gor(e) && !e.closest('#playback-controls, #outline-panel, #seek'));
 
+    // Sürükle-bırak / eşleştirme soruları radyo düğmesi içermez
+    const surukleVar = () => [...document.querySelectorAll(
+      '.slide-container [aria-grabbed], .slide-container [aria-dropeffect], .slide-container [draggable="true"], ' +
+      '.slide-container [aria-roledescription*="sürük" i], .slide-container [aria-roledescription*="drag" i]')]
+      .some(gor);
+
+    // Storyline "Geçersiz Yanıt" / "soruyu tamamlamanız gerekir" penceresi
+    const uyariPenceresi = () => /ge[çc]ersiz yan[ıi]t|tamamlaman[ıi]z gerekir|must complete|incomplete/i
+      .test(document.body.innerText || '');
+
+    // Soru slaytında SONRAKİ düğmesi "GÖNDER" olur; ona basmak cevabı gönderir
+    const gonderDugmesi = (b) => b && /g[öo]nder|submit/i
+      .test(((b.getAttribute('aria-label') || '') + ' ' + (b.innerText || '')));
+
+    const soruSlayti = () => soruVar() || surukleVar() || uyariPenceresi() || gonderDugmesi(sonrakiDugme());
+
     // Adı boş düğmeler ve video nesnelerinin oynat düğmeleri (…-button, yanında .mp4) etkileşim sayılmaz
     const slaytDugmeleri = () => [...document.querySelectorAll('.slide-container button, .slide-container [role="button"], button.acc-button')]
       .filter((b) => {
@@ -568,7 +584,7 @@
         ust({ tip: 'uyari', yazi });
       };
 
-      if (soruVar()) { uyar('Soru var, cevap bekleniyor'); return; }
+      if (soruSlayti()) { uyar('Soru var, cevap bekleniyor'); return; }
 
       // Son slaytta SONRAKİ etkin görünür ama bir şey yapmaz: 2 basıştan sonra slayt değişmediyse içerik bitti say
       const ileri = sonrakiDugme();
