@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ÖBA Otomatik İlerle
 // @namespace    mehmetkaradeniz
-// @version      1.18
+// @version      1.19
 // @description  Video bitince listedeki sıradaki bölümü açar, soru gelince sesli uyarır.
 // @author       Mehmet Karadeniz, 2026-2027
 // @match        *://*.oba.gov.tr/*
@@ -9,7 +9,8 @@
 // @homepageURL  https://karadenizmehmet-debug.github.io/Oba-oto/
 // @updateURL    https://karadenizmehmet-debug.github.io/Oba-oto/oba-oto.user.js
 // @downloadURL  https://karadenizmehmet-debug.github.io/Oba-oto/oba-oto.user.js
-// @grant        none
+// @grant        GM_xmlhttpRequest
+// @connect      ntfy.sh
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -32,12 +33,34 @@
   let durumYazisi = '';
   let rozetGuncelle = () => {};
 
+  // Telefona bildirim (ntfy). Konu adı bu cihazda saklanır, betikte yazmaz.
+  const NTFY_ANAHTAR = 'obaOtoNtfyKonu';
+  let sonBildirim = { yazi: '', zaman: 0 };
+  const bildir = (yazi, zorla) => {
+    const konu = localStorage.getItem(NTFY_ANAHTAR);
+    if (!konu) return;
+    const simdi = Date.now();
+    // Aynı mesajı 1 dk içinde tekrar gönderme
+    if (!zorla && yazi === sonBildirim.yazi && simdi - sonBildirim.zaman < 60000) return;
+    sonBildirim = { yazi, zaman: simdi };
+    try {
+      GM_xmlhttpRequest({
+        method: 'POST',
+        url: 'https://ntfy.sh/' + encodeURIComponent(konu),
+        data: yazi,
+        headers: { Title: 'ÖBA Oto', Priority: 'high', Tags: 'bell' },
+        onload: (c) => { if (c.status >= 300) durum('Bildirim gönderilemedi (' + c.status + ')'); },
+        onerror: () => durum('Bildirim gönderilemedi, ağ ntfy.sh\'yi engelliyor olabilir')
+      });
+    } catch (e) { durum('Bildirim gönderilemedi'); }
+  };
+
   // SCORM çerçevesinden gelen mesajlar
   window.addEventListener('message', (e) => {
     if (e.origin !== location.origin || !e.data || !e.data.obaOto) return;
     const m = e.data;
     if (m.tip === 'durum') durum(m.yazi);
-    if (m.tip === 'uyari') { durum(m.yazi); bip(); }
+    if (m.tip === 'uyari') { durum(m.yazi); bip(); bildir('❓ ' + m.yazi); }
     if (m.tip === 'bitti') { durum('İçerik bitti, sonraki bölüme geçiliyor'); ilerle(); }
   });
 
@@ -67,6 +90,27 @@
       try { await navigator.clipboard.writeText(metin); durum('Tanı kopyalandı, Claude\'a yapıştır'); }
       catch (e) { prompt('Kopyala:', metin); }
     };
+    const zil = document.createElement('div');
+    zil.textContent = '🔔';
+    Object.assign(zil.style, {
+      background: '#334', color: '#fff', borderRadius: '8px', padding: '6px 10px',
+      font: 'bold 13px sans-serif', cursor: 'pointer', boxShadow: '0 2px 6px #0005'
+    });
+    zil.title = 'Telefon bildirimi (ntfy) ayarla';
+    zil.onclick = () => {
+      const eski = localStorage.getItem(NTFY_ANAHTAR) || '';
+      const yeni = prompt('ntfy konu adı (boş bırakırsan bildirim kapanır):', eski);
+      if (yeni === null) return;
+      const konu = yeni.trim();
+      if (konu) {
+        localStorage.setItem(NTFY_ANAHTAR, konu);
+        bildir('✅ ÖBA Oto bildirim testi', true);
+        durum('Bildirim açık, test gönderildi');
+      } else {
+        localStorage.removeItem(NTFY_ANAHTAR);
+        durum('Bildirim kapalı');
+      }
+    };
     const rozet = document.createElement('div');
     rozetGuncelle = () => {
       rozet.textContent = (acik ? '▶ Oto-ilerle: AÇIK' : '⏸ Oto-ilerle: KAPALI') +
@@ -83,7 +127,7 @@
       rozetGuncelle();
     };
     rozetGuncelle();
-    kutu.append(tani, rozet);
+    kutu.append(tani, zil, rozet);
     document.body.appendChild(kutu);
   }
 
@@ -291,6 +335,7 @@
     document.title = '❓ SORU VAR - ' + eskiBaslik;
     durum('Soru var, cevap bekleniyor');
     bip();
+    bildir('❓ Soru geldi, cevap bekleniyor');
     uyariDongusu = setInterval(() => {
       if (!soruVar()) {
         clearInterval(uyariDongusu);
@@ -311,7 +356,7 @@
       ilerliyor = false;
       if (soruVar()) { uyar(); return; }
       const hedef = sonrakiDugmesi() || sonrakiBolum();
-      if (!hedef) return;
+      if (!hedef) { bildir('⏹ Durdu: açılacak sonraki bölüm bulunamadı'); return; }
       const ad = (hedef.textContent || hedef.value || '').trim().slice(0, 40);
       durum('Açılıyor: ' + ad);
       hedef.scrollIntoView({ block: 'center' });
