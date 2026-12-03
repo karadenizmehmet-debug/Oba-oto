@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ÖBA Otomatik İlerle
 // @namespace    mehmetkaradeniz
-// @version      1.19
+// @version      1.20
 // @description  Video bitince listedeki sıradaki bölümü açar, soru gelince sesli uyarır.
 // @author       Mehmet Karadeniz, 2026-2027
 // @match        *://*.oba.gov.tr/*
@@ -36,10 +36,15 @@
   // Telefona bildirim (ntfy). Konu adı bu cihazda saklanır, betikte yazmaz.
   const NTFY_ANAHTAR = 'obaOtoNtfyKonu';
   let sonBildirim = { yazi: '', zaman: 0 };
+  // Sekme arka plandayken ÖBA videoyu kendisi durdurur; o duruş soru değildir.
+  // Gizliyken ve sekmeye dönüşten sonraki 10 sn içinde bildirim gönderme.
+  let gorunurZaman = Date.now();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) gorunurZaman = Date.now(); });
   const bildir = (yazi, zorla) => {
     const konu = localStorage.getItem(NTFY_ANAHTAR);
     if (!konu) return;
     const simdi = Date.now();
+    if (!zorla && (document.hidden || simdi - gorunurZaman < 10000)) return;
     // Aynı mesajı 1 dk içinde tekrar gönderme
     if (!zorla && yazi === sonBildirim.yazi && simdi - sonBildirim.zaman < 60000) return;
     sonBildirim = { yazi, zaman: simdi };
@@ -528,8 +533,13 @@
     let oynadi = false;
     let bittiGonderildi = false; // bu slaytın oynadığı görüldü mü (sayfa açılışında yanlış 'bitti' olmasın)
 
+    // Sekme gizliyken ÖBA videoyu durdurur: bunu bitiş ya da soru sayma
+    let gorunurZamani = Date.now();
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) gorunurZamani = Date.now(); });
+
     setInterval(() => {
       if (!acikMi()) return;
+      if (document.hidden || Date.now() - gorunurZamani < 6000) { bitikSayac = 0; return; }
       const kap = document.querySelector('.slide-container') || document.body;
       const yeniImza = (kap.innerText || kap.textContent || '').slice(0, 120);
       if (yeniImza !== imza) { imza = yeniImza; bitikSayac = 0; uyariZamani = 0; oynadi = false; ileriSayac = 0; }
