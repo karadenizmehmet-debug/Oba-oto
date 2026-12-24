@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ÖBA Otomatik İlerle
 // @namespace    mehmetkaradeniz
-// @version      1.21
+// @version      1.23
 // @description  Video bitince listedeki sıradaki bölümü açar, soru gelince sesli uyarır.
 // @author       Mehmet Karadeniz, 2026-2027
 // @match        *://*.oba.gov.tr/*
@@ -23,6 +23,7 @@
     return;
   }
 
+  const SURUM = 'v1.23';
   const ANAHTAR = 'obaOtoIlerleAcik';
   const DUGME_METNI = /^\s*(sonraki|ileri|devam|devam et|next)\b/i;
   // Bölüm bağlantıları süre içerir: "Bölüm 1 (12dk 28sn)"
@@ -33,6 +34,37 @@
   let durumYazisi = '';
   let rozetGuncelle = () => {};
 
+  // --- Saklama: ayarlar, günlük, günlük istatistik, eğitim listesi (hepsi bu cihazda) ---
+  const oku = (ad, yedek) => { try { return JSON.parse(localStorage.getItem(ad)) || yedek; } catch (e) { return yedek; } };
+  const yaz = (ad, deger) => { try { localStorage.setItem(ad, JSON.stringify(deger)); } catch (e) {} };
+  const ayar = Object.assign({
+    ses: 60, karartmaSn: 30, takilmaDk: 3, soruMetni: true,
+    sessiz: false, sessizBas: '23:00', sessizBit: '07:00',
+    ozet: true, ozetSaat: '22:00', tema: 'gece'
+  }, oku('obaOtoAyar', {}));
+  const ayarYaz = (ad, deger) => { ayar[ad] = deger; yaz('obaOtoAyar', ayar); };
+  const iki = (n) => String(n).padStart(2, '0');
+  const saatYaz = (t) => iki(t.getHours()) + ':' + iki(t.getMinutes());
+  const gunYaz = (t) => `${t.getFullYear()}-${iki(t.getMonth() + 1)}-${iki(t.getDate())}`;
+  const sureYaz = (sn) => {
+    const dk = Math.ceil(sn / 60);
+    return dk >= 60 ? `${Math.floor(dk / 60)} sa ${dk % 60} dk` : `${dk} dk`;
+  };
+  // Sessiz saatler gece yarısını aşabilir (23:00-07:00)
+  const sessizMi = () => {
+    if (!ayar.sessiz) return false;
+    const s = saatYaz(new Date()), b = ayar.sessizBas, e = ayar.sessizBit;
+    return b <= e ? s >= b && s < e : s >= b || s < e;
+  };
+  // Son 50 olay: takılma nedenini tanı metninden görmek için
+  const gunlukEkle = (yazi) => {
+    const g = oku('obaOtoGunluk', []);
+    if (g.length && g[g.length - 1].y === yazi) return;
+    const t = new Date();
+    g.push({ z: gunYaz(t).slice(5) + ' ' + saatYaz(t) + ':' + iki(t.getSeconds()), b: location.pathname.split('/').pop(), y: yazi });
+    yaz('obaOtoGunluk', g.slice(-50));
+  };
+
   // Telefona bildirim (ntfy). Konu adı bu cihazda saklanır, betikte yazmaz.
   const NTFY_ANAHTAR = 'obaOtoNtfyKonu';
   let sonBildirim = { yazi: '', zaman: 0 };
@@ -42,36 +74,77 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) gorunurZaman = Date.now(); });
   const bildir = (yazi, zorla) => {
     const konu = localStorage.getItem(NTFY_ANAHTAR);
-    if (!konu) return;
+    if (!konu) return false;
     const simdi = Date.now();
-    if (!zorla && (document.hidden || simdi - gorunurZaman < 10000)) return;
+    if (!zorla && (document.hidden || simdi - gorunurZaman < 10000)) return false;
     // Aynı mesajı 1 dk içinde tekrar gönderme
-    if (!zorla && yazi === sonBildirim.yazi && simdi - sonBildirim.zaman < 60000) return;
+    if (!zorla && yazi === sonBildirim.yazi && simdi - sonBildirim.zaman < 60000) return false;
     sonBildirim = { yazi, zaman: simdi };
+    gunlukEkle('Bildirim: ' + yazi.split('\n')[0]);
     try {
       GM_xmlhttpRequest({
         method: 'POST',
         url: 'https://ntfy.sh/' + encodeURIComponent(konu),
         data: yazi,
-        headers: { Title: 'ÖBA Oto', Priority: 'high', Tags: 'bell' },
+        // Click: bildirime dokununca bu bölüm açılır
+        headers: { Title: 'ÖBA Oto', Priority: 'high', Tags: 'bell', Click: location.origin + location.pathname },
         onload: (c) => { if (c.status >= 300) durum('Bildirim gönderilemedi (' + c.status + ')'); },
         onerror: () => durum('Bildirim gönderilemedi, ağ ntfy.sh\'yi engelliyor olabilir')
       });
     } catch (e) { durum('Bildirim gönderilemedi'); }
+    return true;
   };
 
   // SCORM çerçevesinden gelen mesajlar
   window.addEventListener('message', (e) => {
     if (e.origin !== location.origin || !e.data || !e.data.obaOto) return;
     const m = e.data;
+    if (m.tip === 'nabiz') { sonOynama = Date.now(); hareketVar(); kaliciKontrolleriOgren(); }
     if (m.tip === 'durum') durum(m.yazi);
-    if (m.tip === 'uyari') { durum(m.yazi); bip(); bildir('❓ ' + m.yazi); }
+    if (m.tip === 'uyari') {
+      sonCerceveUyarisi = Date.now();
+      durum(m.yazi);
+      bip();
+      // Ses 15 sn'de bir tekrarlar; telefona yalnızca yeni soruda ve 10 dk'da bir hatırlatma gider
+      if (m.ilk) yeniSoru = true;
+      const gecen = Date.now() - sonBildirim.zaman;
+      if ((yeniSoru && gecen > 60000) || gecen > HATIRLATMA_MS) {
+        if (bildir('❓ ' + m.yazi + (ayar.soruMetni && m.metin ? '\n\n' + m.metin : ''))) yeniSoru = false;
+      }
+    }
     if (m.tip === 'bitti') { durum('İçerik bitti, sonraki bölüme geçiliyor'); ilerle(); }
   });
+
+  // --- Takılma bekçisi: sayfa görünürken uzun süre hiçbir şey oynamazsa bir kez haber ver ---
+  const HATIRLATMA_MS = 10 * 60000;
+  let yeniSoru = false;
+  let sonOynama = 0; // içeriğin gerçekten oynadığı son an
+  let sonHareket = Date.now();
+  let sonVideoToplami = -1;
+  let sonCerceveUyarisi = 0;
+  let takilmaBildirildi = false;
+  let egitimBitti = false;
+  const hareketVar = () => { sonHareket = Date.now(); takilmaBildirildi = false; };
+  const takilmaKontrol = () => {
+    const videolar = [...document.querySelectorAll('video')];
+    const toplam = videolar.reduce((a, v) => a + v.currentTime, 0);
+    if (toplam !== sonVideoToplami) { sonVideoToplami = toplam; if (toplam > 0) sonOynama = Date.now(); hareketVar(); }
+    if (document.hidden) { hareketVar(); return; } // sekme arkadayken duruş normaldir
+    const icerikVar = videolar.length > 0 || !!document.querySelector('iframe[src*="scorm-packages"]');
+    if (!acik) { hareketVar(); return; }
+    if (!ayar.takilmaDk || !icerikVar || egitimBitti || takilmaBildirildi || uyariDongusu) return;
+    if (Date.now() - sonCerceveUyarisi < 30000) { sonHareket = Date.now(); return; } // soru uyarısı zaten çalıyor
+    if (Date.now() - sonHareket < ayar.takilmaDk * 60000) return;
+    takilmaBildirildi = true;
+    durum(`${ayar.takilmaDk} dakikadır ilerleme yok: ekrana bak`);
+    bip();
+    bildir(`⚠️ ${ayar.takilmaDk} dakikadır ilerleme yok, ekrana bak`);
+  };
 
   const durum = (yazi) => {
     durumYazisi = yazi;
     console.log('[ÖBA Oto]', yazi);
+    if (yazi && !/^Slayt %/.test(yazi)) gunlukEkle(yazi);
     rozetGuncelle();
   };
 
@@ -95,44 +168,42 @@
       try { await navigator.clipboard.writeText(metin); durum('Tanı kopyalandı, Claude\'a yapıştır'); }
       catch (e) { prompt('Kopyala:', metin); }
     };
-    const zil = document.createElement('div');
-    zil.textContent = '🔔';
-    Object.assign(zil.style, {
+    const disli = document.createElement('div');
+    disli.textContent = '⚙';
+    Object.assign(disli.style, {
       background: '#334', color: '#fff', borderRadius: '8px', padding: '6px 10px',
       font: 'bold 13px sans-serif', cursor: 'pointer', boxShadow: '0 2px 6px #0005'
     });
-    zil.title = 'Telefon bildirimi (ntfy) ayarla';
-    zil.onclick = () => {
-      const eski = localStorage.getItem(NTFY_ANAHTAR) || '';
-      const yeni = prompt('ntfy konu adı (boş bırakırsan bildirim kapanır):', eski);
-      if (yeni === null) return;
-      const konu = yeni.trim();
-      if (konu) {
-        localStorage.setItem(NTFY_ANAHTAR, konu);
-        bildir('✅ ÖBA Oto bildirim testi', true);
-        durum('Bildirim açık, test gönderildi');
-      } else {
-        localStorage.removeItem(NTFY_ANAHTAR);
-        durum('Bildirim kapalı');
-      }
-    };
+    disli.title = 'Ayarlar';
+    disli.onclick = () => panelAc();
     const rozet = document.createElement('div');
     rozetGuncelle = () => {
-      rozet.textContent = (acik ? '▶ Oto-ilerle: AÇIK' : '⏸ Oto-ilerle: KAPALI') +
-        (durumYazisi ? '\n' + durumYazisi : '');
+      const ozet = egitimOzeti();
+      rozet.textContent = (acik ? '▶ Oto-ilerle: AÇIK' : '⏸ Oto-ilerle: KAPALI') + ' · ' + SURUM +
+        (ozet ? '\n' + ozet : '') + (durumYazisi ? '\n' + durumYazisi : '');
       rozet.style.background = acik ? '#1b7f3b' : '#777';
     };
     Object.assign(rozet.style, {
       color: '#fff', padding: '6px 10px', borderRadius: '8px', whiteSpace: 'pre-line',
       font: '13px sans-serif', cursor: 'pointer', boxShadow: '0 2px 6px #0005', maxWidth: '70vw'
     });
+    // Uzun basış ayarları açar, kısa basış açar/kapatır
+    let basis = null;
+    let uzunBasildi = false;
+    rozet.addEventListener('pointerdown', () => {
+      uzunBasildi = false;
+      basis = setTimeout(() => { uzunBasildi = true; panelAc(); }, 600);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((t) => rozet.addEventListener(t, () => clearTimeout(basis)));
+    rozet.addEventListener('contextmenu', (e) => e.preventDefault());
+    rozet.style.userSelect = 'none';
     rozet.onclick = () => {
+      if (uzunBasildi) { uzunBasildi = false; return; }
       acik = !acik;
       localStorage.setItem(ANAHTAR, acik ? '1' : '0');
       rozetGuncelle();
     };
-    rozetGuncelle();
-    kutu.append(tani, zil, rozet);
+    kutu.append(tani, disli, rozet);
     document.body.appendChild(kutu);
   }
 
@@ -214,19 +285,113 @@
   };
   const obaBitti = (a) => { const ic = obaSimge(a); return !!ic && /check_circle/.test(ic.textContent); };
 
+  // "(1sa 12dk 28sn)" biçimindeki süreyi saniyeye çevirir
+  const sureSn = (metin) => {
+    const m = /\(\s*(?:(\d+)\s*sa\w*\s*)?(?:(\d+)\s*dk\s*)?(?:(\d+)\s*sn\s*)?\)/i.exec(metin || '');
+    return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : 0;
+  };
+  const kalanSn = (liste) => {
+    const toplam = liste.filter((a) => !obaBitti(a)).reduce((t, a) => {
+      const birim = a.closest('.meta-info-unit');
+      return t + (sureSn(a.textContent) || sureSn(birim && birim.textContent));
+    }, 0);
+    // Oynayan videonun izlenen kısmını düş
+    const v = [...document.querySelectorAll('video')].find((x) => x.duration > 0);
+    const i = obaSuanki(liste);
+    const izlenen = v && i >= 0 && !obaBitti(liste[i]) ? v.currentTime : 0;
+    return Math.max(0, toplam - izlenen);
+  };
+  // Rozet için: "Bölüm 3/12 · kalan ~45 dk · bitiş ~23:40"
+  function egitimOzeti() {
+    const liste = obaListesi();
+    if (!liste.length) return '';
+    const i = obaSuanki(liste);
+    const kalan = egitimBitti ? 0 : kalanSn(liste);
+    const bitis = kalan && acik && kalan < 86400 ? ' · bitiş ~' + saatYaz(new Date(Date.now() + kalan * 1000)) : '';
+    return (i >= 0 ? `Bölüm ${i + 1}/${liste.length}` : `${liste.length} bölüm`) +
+      (kalan ? ` · kalan ~${sureYaz(kalan)}` : '') + bitis;
+  }
+
+  // --- Eğitim listesi: betik açıkken girilen eğitimler ve kalan süreleri ---
+  const egitimAdi = () => {
+    const baslik = document.title.replace(/^❓ SORU VAR - /, '').trim();
+    if (baslik && !/^(öba|oba|öğretmen bilişim ağı)$/i.test(baslik)) return baslik.slice(0, 80);
+    const h = document.querySelector('h1, h2');
+    return ((h && h.textContent.trim()) || 'Eğitim').slice(0, 80);
+  };
+  const egitimKaydet = () => {
+    const liste = obaListesi();
+    if (!liste.length) return;
+    const hepsi = oku('obaOtoEgitimler', {});
+    const anahtar = liste[0].pathname; // ilk bölümün adresi eğitimi tanıtır
+    if (egitimBitti || liste.every(obaBitti)) {
+      if (hepsi[anahtar]) { delete hepsi[anahtar]; yaz('obaOtoEgitimler', hepsi); }
+      return;
+    }
+    const eski = hepsi[anahtar];
+    if (eski && eski.url === location.pathname && Date.now() - eski.zaman < 30000) return;
+    hepsi[anahtar] = {
+      ad: eski ? eski.ad : egitimAdi(), url: location.pathname, biten: liste.filter(obaBitti).length,
+      toplam: liste.length, kalan: Math.round(kalanSn(liste)), zaman: Date.now()
+    };
+    const son = Object.entries(hepsi).sort((a, b) => b[1].zaman - a[1].zaman).slice(0, 30);
+    yaz('obaOtoEgitimler', Object.fromEntries(son));
+  };
+
+  // --- Günlük özet ---
+  const GUN = 'obaOtoGun';
+  const bugun = () => {
+    const g = oku(GUN, null);
+    const t = gunYaz(new Date());
+    return g && g.gun === t ? g : { gun: t, sn: 0, bolum: 0, son: '', gonderildi: false };
+  };
+  const ozetMetni = (g, ad) => {
+    const kalan = Object.values(oku('obaOtoEgitimler', {})).reduce((t, e) => t + e.kalan, 0);
+    return `📊 ${ad}: ${g.bolum} bölüm, ${sureYaz(g.sn)} izlendi` + (kalan ? `, kalan ${sureYaz(kalan)}` : '');
+  };
+  const bolumSay = () => {
+    const g = bugun();
+    if (g.son === location.pathname) return; // yeniden denemelerde iki kez sayma
+    g.bolum++;
+    g.son = location.pathname;
+    yaz(GUN, g);
+  };
+  let sonTik = Date.now();
+  const gunuIsle = () => {
+    const simdi = Date.now();
+    const gecen = Math.max(0, Math.min(simdi - sonTik, 3000)); // cihaz saati geri alınabilir
+    sonTik = simdi;
+    // Dün özet saatinde sayfa kapalıydıysa özeti bugün ilk açılışta gönder
+    const kayit = oku(GUN, null);
+    if (kayit && kayit.gun !== gunYaz(new Date())) {
+      if (ayar.ozet && !kayit.gonderildi && kayit.sn >= 60) bildir(ozetMetni(kayit, kayit.gun), true);
+      yaz(GUN, bugun());
+    }
+    const g = bugun();
+    let degisti = false;
+    if (simdi - sonOynama < 3000) { g.sn += gecen / 1000; degisti = true; }
+    if (ayar.ozet && !g.gonderildi && g.sn >= 60 && saatYaz(new Date()) >= ayar.ozetSaat) {
+      if (bildir(ozetMetni(g, 'Bugün'), true)) { g.gonderildi = true; degisti = true; }
+    }
+    if (degisti) yaz(GUN, g);
+  };
+
   const BEKLEYEN = 'obaOtoBekleyen';
+  let durusNedeni = ''; // sonraki bölüm açılmadıysa neden: bekle | bitti | kilitli
   let denemeSayisi = 0;
 
   const obaSonraki = () => {
+    durusNedeni = '';
     const liste = obaListesi();
     if (!liste.length) return undefined; // ÖBA listesi yok, genel yönteme geç
     const i = obaSuanki(liste);
     // Şu anki bulunamazsa: bitmemiş ve kilitsiz ilk bölüm (bitmişlere geri dönme)
     const sonraki = i >= 0 ? liste[i + 1] : liste.find((a) => !obaKilitli(a) && !obaBitti(a));
-    if (!sonraki) { durum('Son bölüm, eğitim bitti'); return null; }
+    if (!sonraki) { durusNedeni = 'bitti'; durum('Son bölüm, eğitim bitti'); return null; }
     if (obaKilitli(sonraki)) {
       // ÖBA kilidi birkaç saniye geç açabilir: bekle, olmazsa sayfayı yenile
       denemeSayisi++;
+      durusNedeni = 'bekle';
       if (denemeSayisi <= 8) {
         durum(`Sonraki kilitli, bekleniyor (${denemeSayisi}/8)`);
         setTimeout(ilerle, 3000);
@@ -237,6 +402,7 @@
         sessionStorage.setItem(BEKLEYEN + 'Yenilendi', location.pathname);
         location.reload();
       } else {
+        durusNedeni = 'kilitli';
         durum('Sonraki bölüm kilitli: bu bölümü bitir');
         denemeSayisi = 0;
       }
@@ -283,8 +449,9 @@
     const ol = obaListesi();
     const obaBilgi = `oba-liste=${ol.length} şu-an=${obaSuanki(ol)} ` +
       ol.slice(0, 12).map((a) => `[${a.pathname.split('/').pop()}${obaKilitli(a) ? ' kilitli' : ''}]`).join(' ');
-    return `ÖBA Oto tanı ${location.pathname}\nbölüm=${d.length}\n${obaBilgi}\n` + satirlar.join('\n\n') +
-      `\n\nIFRAME (${cerceveler.length})\n` + cerceveler.join('\n');
+    const gunluk = oku('obaOtoGunluk', []).map((g) => `${g.z} [${g.b}] ${g.y}`).join('\n');
+    return `ÖBA Oto tanı ${SURUM} ${location.pathname}\n${navigator.userAgent}\nayar=${JSON.stringify(ayar)}\nbölüm=${d.length}\n${obaBilgi}\n` + satirlar.join('\n\n') +
+      `\n\nIFRAME (${cerceveler.length})\n` + cerceveler.join('\n') + `\n\nGÜNLÜK\n${gunluk}`;
   };
 
   const sonrakiDugmesi = () => {
@@ -299,9 +466,34 @@
   };
 
   // Ekranda soru (seçenek / metin kutusu) varsa tıklama yapma, uyar
-  const soruVar = () =>
-    [...document.querySelectorAll('input[type="radio"], input[type="checkbox"], textarea, select')]
-      .some(gorunur);
+  // Sayfanın kendi kontrolleri (menü, oynatıcı ayarı, içerik oynarken de ekranda duran
+  // onay kutusu / açılır liste) soru değildir.
+  const kaliciKontroller = new WeakSet();
+  const kaliciKontrolleriOgren = () =>
+    document.querySelectorAll('input[type="checkbox"], select').forEach((e) => { if (gorunur(e)) kaliciKontroller.add(e); });
+  const soruVar = () => {
+    if ([...document.querySelectorAll('video')].some((v) => !v.paused && !v.ended && v.currentTime > 0)) {
+      kaliciKontrolleriOgren();
+      return false; // video oynuyor, beklenen bir şey yok
+    }
+    return [...document.querySelectorAll('input[type="radio"], input[type="checkbox"], textarea, select')]
+      .some((e) => gorunur(e) && !kaliciKontroller.has(e) && !e.closest('header, nav, footer, .video-js, .plyr'));
+  };
+
+  // Bildirime eklenecek soru metni: bütün seçenekleri içeren en yakın kutu, soru kökü dahil
+  const soruMetniBul = () => {
+    const k = [...document.querySelectorAll('input[type="radio"], input[type="checkbox"], textarea, select')]
+      .filter((e) => gorunur(e) && !kaliciKontroller.has(e) && !e.closest('header, nav, footer, .video-js, .plyr'));
+    if (!k.length) return '';
+    let kutu = k[0].parentElement;
+    while (kutu && kutu !== document.body && !k.every((e) => kutu.contains(e))) kutu = kutu.parentElement;
+    const secenekler = (kutu ? kutu.innerText : '').trim().length;
+    for (let u = kutu; u && u !== document.body; u = u.parentElement) {
+      if (u.innerText.trim().length > secenekler + 10) { kutu = u; break; }
+    }
+    if (!kutu || kutu === document.body) return '';
+    return kutu.innerText.split('\n').map((x) => x.trim()).filter(Boolean).join('\n').slice(0, 800);
+  };
 
   let ses = null;
   let uyariDongusu = null;
@@ -318,13 +510,14 @@
   );
 
   const bip = () => {
+    if (sessizMi()) return; // sessiz saatte yalnızca telefon bildirimi gider
     sesHazirla();
     if (!ses) return;
     [0, 0.25, 0.5].forEach((gecikme) => {
       const o = ses.createOscillator();
       const g = ses.createGain();
       o.frequency.value = 880;
-      g.gain.value = 0.6;
+      g.gain.value = ayar.ses / 100;
       o.connect(g);
       g.connect(ses.destination);
       o.start(ses.currentTime + gecikme);
@@ -340,7 +533,8 @@
     document.title = '❓ SORU VAR - ' + eskiBaslik;
     durum('Soru var, cevap bekleniyor');
     bip();
-    bildir('❓ Soru geldi, cevap bekleniyor');
+    const metin = ayar.soruMetni ? soruMetniBul() : '';
+    bildir('❓ Soru geldi, cevap bekleniyor' + (metin ? '\n\n' + metin : ''));
     uyariDongusu = setInterval(() => {
       if (!soruVar()) {
         clearInterval(uyariDongusu);
@@ -361,8 +555,18 @@
       ilerliyor = false;
       if (soruVar()) { uyar(); return; }
       const hedef = sonrakiDugmesi() || sonrakiBolum();
-      if (!hedef) { bildir('⏹ Durdu: açılacak sonraki bölüm bulunamadı'); return; }
+      if (!hedef) {
+        if (durusNedeni === 'bekle') return; // kilidin açılması bekleniyor, durmadı
+        if (durusNedeni === 'bitti') {
+          if (!egitimBitti) { egitimBitti = true; bolumSay(); egitimKaydet(); bip(); bildir('🎉 Eğitim bitti, son bölüm tamamlandı', true); }
+          return;
+        }
+        const yazi = durusNedeni === 'kilitli' ? '⏹ Durdu: sonraki bölüm kilitli' : '⏹ Durdu: açılacak sonraki bölüm bulunamadı';
+        if (yazi !== sonBildirim.yazi || Date.now() - sonBildirim.zaman > HATIRLATMA_MS) bildir(yazi);
+        return;
+      }
       const ad = (hedef.textContent || hedef.value || '').trim().slice(0, 40);
+      bolumSay();
       durum('Açılıyor: ' + ad);
       hedef.scrollIntoView({ block: 'center' });
       const tik = hedef.closest('a, button, [role="button"], [onclick]') || hedef;
@@ -401,19 +605,25 @@
 
   // Yedek: "ended" olayı kaçarsa bitmiş videoyu yoklamayla yakala
   let bitikSure = 0;
+  let sonYol = location.pathname;
   setInterval(() => {
     videolariBagla();
+    // Sayfa yenilenmeden başka bölüme/eğitime geçildiyse bitiş durumunu sıfırla
+    if (location.pathname !== sonYol) { sonYol = location.pathname; egitimBitti = false; hareketVar(); }
+    rozetGuncelle();
+    egitimKaydet();
+    takilmaKontrol();
+    gunuIsle();
     if (!acik) return;
     if (soruVar()) { uyar(); return; }
     const v = document.querySelector('video');
     const bitti = v && (v.ended || (v.duration > 0 && v.duration - v.currentTime < 0.5 && v.paused));
     bitikSure = bitti ? bitikSure + 1 : 0;
-    if (bitikSure === 3) ilerle(); // ~6 sn bitmiş durumda kaldıysa
+    if (bitikSure % 30 === 3) ilerle(); // ~6 sn bitmiş durumda kaldıysa, sonra dakikada bir yeniden
   }, 2000);
 
   // --- Ekranı açık tut + karartma (yalnızca üst pencerede) ---
   if (window.top === window.self) {
-    const KARARTMA_SN = 30; // dokunulmazsa bu kadar saniye sonra karart
     let kilit = null;
 
     const ekraniAcikTut = async () => {
@@ -470,15 +680,149 @@
       const oynayan = [...document.querySelectorAll('video')].some((v) => !v.paused && !v.ended);
       const iframeIcinde = document.activeElement && document.activeElement.tagName === 'IFRAME';
       if (!oynayan || iframeIcinde) { sonDokunma = Date.now(); return; }
-      if (acik && perde.style.display === 'none' && Date.now() - sonDokunma > KARARTMA_SN * 1000) kartart();
+      if (panel) { sonDokunma = Date.now(); return; }
+      if (acik && ayar.karartmaSn && perde.style.display === 'none' && Date.now() - sonDokunma > ayar.karartmaSn * 1000) kartart();
     }, 1000);
   }
+  // --- Ayar paneli ---
+  // Gölge kök içinde durur: ÖBA'nın stili paneli bozmaz, paneldeki kutular da soru sanılmaz.
+  // Stil satır içidir, çünkü sayfanın güvenlik kuralı <style> eklemeyi engelleyebilir.
+  let panel = null;
+  function panelKapat() { if (panel) { panel.remove(); panel = null; } }
+  function panelAc() {
+    panelKapat();
+    const gece = ayar.tema === 'gece';
+    const r = gece
+      ? { zemin: '#1b232b', yazi: '#e6ebef', soluk: '#9aa7b3', cizgi: '#33404c', ana: '#2ea05a' }
+      : { zemin: '#ffffff', yazi: '#1d2730', soluk: '#5d6b78', cizgi: '#dfe4e8', ana: '#1b7f3b' };
+    const el = (tur, stil, metin, ozellik) => {
+      const e = document.createElement(tur);
+      Object.assign(e.style, stil || {});
+      if (metin) e.textContent = metin;
+      return Object.assign(e, ozellik || {});
+    };
+    const dugmeStil = {
+      background: 'transparent', color: r.yazi, border: '1px solid ' + r.cizgi, borderRadius: '8px',
+      minHeight: '40px', minWidth: '40px', padding: '0 10px', font: '14px sans-serif', cursor: 'pointer'
+    };
+    const dugme = (metin, tikla, baslik) => el('button', dugmeStil, metin, { type: 'button', onclick: tikla, title: baslik || '' });
+
+    panel = el('div', { position: 'fixed', inset: '0', zIndex: 2147483647 });
+    panel.id = 'oba-oto-panel';
+    const kok = panel.attachShadow({ mode: 'open' });
+    const arka = el('div', {
+      position: 'fixed', inset: '0', background: '#0008', display: 'flex',
+      alignItems: 'flex-end', justifyContent: 'center'
+    });
+    arka.onclick = (e) => { if (e.target === arka) panelKapat(); };
+    const kart = el('div', {
+      background: r.zemin, color: r.yazi, colorScheme: gece ? 'dark' : 'light', width: '100%', maxWidth: '460px',
+      maxHeight: '85vh', overflowY: 'auto', boxSizing: 'border-box', padding: '0 16px 20px',
+      borderRadius: '16px 16px 0 0', font: '15px/1.4 sans-serif', textAlign: 'left'
+    });
+
+    const ust = el('div', {
+      display: 'flex', gap: '6px', alignItems: 'center', position: 'sticky', top: '0',
+      background: r.zemin, padding: '12px 0', borderBottom: '1px solid ' + r.cizgi
+    });
+    const ad = el('b', { flex: '1', fontSize: '17px' }, 'ÖBA Oto ');
+    ad.append(el('small', { color: r.soluk, fontWeight: '400' }, SURUM));
+    ust.append(
+      ad,
+      dugme(gece ? '☀️' : '🌙', () => { ayarYaz('tema', gece ? 'gunduz' : 'gece'); panelAc(); }, 'Gece / gündüz'),
+      dugme('Paylaş', async (e) => {
+        const url = 'https://karadenizmehmet-debug.github.io/Oba-oto/';
+        const hedef = e.currentTarget;
+        try {
+          if (navigator.share) await navigator.share({ title: 'ÖBA Oto', url });
+          else { await navigator.clipboard.writeText(url); hedef.textContent = 'Kopyalandı'; }
+        } catch (h) {}
+      }),
+      dugme('✕', panelKapat, 'Kapat')
+    );
+    kart.append(ust);
+
+    const baslik = (metin) => kart.append(el('div', { color: r.soluk, fontSize: '13px', fontWeight: '700', margin: '16px 0 4px' }, metin));
+    const satir = (metin, ...kontroller) => {
+      const s = el('label', { display: 'flex', alignItems: 'center', gap: '10px', minHeight: '44px' });
+      s.append(el('span', { flex: '1' }, metin), ...kontroller);
+      kart.append(s);
+    };
+    const girdiStil = {
+      background: 'transparent', color: r.yazi, border: '1px solid ' + r.cizgi, borderRadius: '8px',
+      height: '38px', padding: '0 8px', font: '15px sans-serif', boxSizing: 'border-box'
+    };
+    const kutucuk = (a) => el('input', { width: '22px', height: '22px', accentColor: r.ana }, '',
+      { type: 'checkbox', checked: ayar[a], onchange: (e) => ayarYaz(a, e.target.checked) });
+    const saat = (a) => el('input', girdiStil, '',
+      { type: 'time', value: ayar[a], onchange: (e) => { if (e.target.value) ayarYaz(a, e.target.value); } });
+    const sayi = (a, enAz, enCok) => el('input', Object.assign({}, girdiStil, { width: '80px' }), '',
+      { type: 'number', min: enAz, max: enCok, value: ayar[a], onchange: (e) => {
+        const n = Math.min(enCok, Math.max(enAz, Math.round(+e.target.value || 0)));
+        e.target.value = n;
+        ayarYaz(a, n);
+      } });
+
+    baslik('Telefon bildirimi');
+    const konu = el('input', Object.assign({}, girdiStil, { width: '55%' }), '', {
+      type: 'text', value: localStorage.getItem(NTFY_ANAHTAR) || '', placeholder: 'boşsa kapalı', autocomplete: 'off',
+      onchange: (e) => {
+        const k = e.target.value.trim();
+        if (k) localStorage.setItem(NTFY_ANAHTAR, k); else localStorage.removeItem(NTFY_ANAHTAR);
+      }
+    });
+    satir('ntfy konusu', konu);
+    satir('Soru metnini de gönder', kutucuk('soruMetni'));
+    satir('Günlük özet', saat('ozetSaat'), kutucuk('ozet'));
+    const deneSatiri = el('div', { display: 'flex', gap: '8px', flexWrap: 'wrap', margin: '4px 0' });
+    const gonder = (metin) => (e) => { e.currentTarget.textContent = bildir(metin(), true) ? 'Gönderildi' : 'Önce konu yaz'; };
+    deneSatiri.append(
+      dugme('Bildirimi dene', gonder(() => '✅ ÖBA Oto bildirim testi')),
+      dugme('Özeti şimdi gönder', gonder(() => ozetMetni(bugun(), 'Bugün')))
+    );
+    kart.append(deneSatiri);
+
+    baslik('Ses');
+    satir('Ses düzeyi', el('input', { width: '50%', accentColor: r.ana }, '',
+      { type: 'range', min: 0, max: 100, value: ayar.ses, onchange: (e) => { ayarYaz('ses', +e.target.value); bip(); } }));
+    satir('Sessiz saatler', saat('sessizBas'), saat('sessizBit'), kutucuk('sessiz'));
+
+    baslik('Süreler (0 = kapalı)');
+    satir('Ekranı karart (sn)', sayi('karartmaSn', 0, 600));
+    satir('Takılma uyarısı (dk)', sayi('takilmaDk', 0, 60));
+
+    baslik('Yarım kalan eğitimler');
+    const egitimler = Object.entries(oku('obaOtoEgitimler', {})).sort((a, b) => b[1].zaman - a[1].zaman);
+    if (!egitimler.length) kart.append(el('div', { color: r.soluk }, 'Henüz yok. Betik açıkken girdiğin eğitimler burada listelenir.'));
+    egitimler.forEach(([anahtar, e]) => {
+      const s = el('div', { display: 'flex', gap: '8px', alignItems: 'center', padding: '8px 0', borderBottom: '1px solid ' + r.cizgi });
+      const bag = el('a', { flex: '1', color: r.yazi, textDecoration: 'none' }, '', { href: e.url });
+      bag.append(
+        el('div', { fontWeight: '600' }, e.ad),
+        el('div', { color: r.soluk, fontSize: '13px' }, `${e.biten}/${e.toplam} bölüm bitti · kalan ~${sureYaz(e.kalan)}`)
+      );
+      s.append(bag, dugme('✕', () => {
+        const h = oku('obaOtoEgitimler', {});
+        delete h[anahtar];
+        yaz('obaOtoEgitimler', h);
+        s.remove();
+      }, 'Listeden çıkar'));
+      kart.append(s);
+    });
+    kart.append(el('div', { color: r.soluk, fontSize: '12px', textAlign: 'center', marginTop: '18px' }, '© Mehmet Karadeniz, 2026-2027'));
+
+    arka.append(kart);
+    kok.append(arka);
+    document.body.appendChild(panel);
+  }
+
   // Kilit beklenirken yenilendiyse kaldığı yerden devam et
   if (sessionStorage.getItem(BEKLEYEN) === location.pathname) {
     sessionStorage.removeItem(BEKLEYEN);
     setTimeout(ilerle, 3000);
   }
   videolariBagla();
+  rozetGuncelle();
 
   // --- SCORM / Articulate Storyline içeriği (iframe içinde çalışır) ---
   // Slayt zaman çizelgesi bitince oynatıcının SONRAKİ düğmesine basar. Slaytta tek bir
@@ -530,6 +874,20 @@
     const soruSlayti = () => soruVar() || surukleVar() || uyariPenceresi() || gonderDugmesi(sonrakiDugme());
 
     // Adı boş düğmeler ve video nesnelerinin oynat düğmeleri (…-button, yanında .mp4) etkileşim sayılmaz
+    // Bildirim için soru metni. Storyline yazıyı SVG'ye çizer; innerText boşsa textContent kullan.
+    const soruMetni = () => {
+      const kap = document.querySelector('.slide-container') || document.body;
+      const satirlar = [];
+      const ekle = (t) => {
+        const y = (t || '').replace(/\s+/g, ' ').trim();
+        if (y && !satirlar.some((x) => x.includes(y))) satirlar.push(y);
+      };
+      (kap.innerText || kap.textContent || '').split('\n').forEach(ekle);
+      kap.querySelectorAll('[role="radio"], [role="checkbox"], input[type="radio"], input[type="checkbox"]')
+        .forEach((e) => ekle(e.getAttribute('aria-label')));
+      return satirlar.join('\n').slice(0, 800);
+    };
+
     const slaytDugmeleri = () => [...document.querySelectorAll('.slide-container button, .slide-container [role="button"], button.acc-button')]
       .filter((b) => {
         if (!gor(b) || pasif(b)) return false;
@@ -546,8 +904,15 @@
     let sonVideoZamani = -1;
     let sonOzet = '';
     let ileriSayac = 0; // aynı slaytta SONRAKİ'ye kaç kez basıldı
-    let oynadi = false;
-    let bittiGonderildi = false; // bu slaytın oynadığı görüldü mü (sayfa açılışında yanlış 'bitti' olmasın)
+    let oynadi = false; // bu slaytın oynadığı görüldü mü (sayfa açılışında yanlış 'bitti' olmasın)
+    let bittiZamani = 0;
+    let tiklamaZamani = 0; // SONRAKİ'ye basıldıktan sonra yeni slaytın yüklenmesini bekle
+    let sonP = null;
+    const bittiGonder = () => {
+      if (Date.now() - bittiZamani < 60000) return; // üst sayfa geçemediyse dakikada bir yeniden dene
+      bittiZamani = Date.now();
+      ust({ tip: 'bitti' });
+    };
 
     // Sekme gizliyken ÖBA videoyu durdurur: bunu bitiş ya da soru sayma
     let gorunurZamani = Date.now();
@@ -557,16 +922,27 @@
       if (!acikMi()) return;
       if (document.hidden || Date.now() - gorunurZamani < 6000) { bitikSayac = 0; return; }
       const kap = document.querySelector('.slide-container') || document.body;
-      const yeniImza = (kap.innerText || kap.textContent || '').slice(0, 120);
-      if (yeniImza !== imza) { imza = yeniImza; bitikSayac = 0; uyariZamani = 0; oynadi = false; ileriSayac = 0; }
+      // Slayt değişti mi? Metnin tamamına, video kaynaklarına ve çubuğun başa dönmesine bak:
+      // aynı başlıklı ya da metinsiz slaytlar yalnızca metinle ayırt edilemez.
+      const p = ilerleme();
+      const yeniImza = (kap.innerText || kap.textContent || '') + '|' +
+        [...document.querySelectorAll('video')].map((v) => v.currentSrc).join('|');
+      const basaDondu = p !== null && sonP !== null && p < sonP - 0.3;
+      if (p !== sonP) ust({ tip: 'nabiz' });
+      sonP = p;
+      if (yeniImza !== imza || basaDondu) {
+        imza = yeniImza; bitikSayac = 0; uyariZamani = 0; ileriSayac = 0; bittiZamani = 0; tiklamaZamani = 0;
+        // Slaytın sonuna doğru beliren yazı da imzayı değiştirir; o yeni slayt değildir
+        if (p === null || p < 0.5) oynadi = false;
+      }
 
       // Zaman çizelgesi bitti mi? İlerleme çubuğuna ve slayttaki videolara bak.
-      const p = ilerleme();
       const oynamis = [...document.querySelectorAll('video')].filter((v) => v.currentTime > 0 && v.duration > 0);
       const videolarBitti = oynamis.length > 0 &&
         oynamis.every((v) => v.ended || v.currentTime >= v.duration - 0.5);
       const videoZamani = oynamis.reduce((a, v) => a + v.currentTime, 0);
       const durgun = oynamis.length > 0 && oynamis.every((v) => v.paused) && videoZamani === sonVideoZamani;
+      if (videoZamani !== sonVideoZamani) ust({ tip: 'nabiz' });
       sonVideoZamani = videoZamani;
       if ((p !== null && p > 0.02 && p < 0.95) || oynamis.some((v) => !v.paused)) oynadi = true;
       const bitti = (p !== null && p >= 0.97) || videolarBitti || (p === null && durgun);
@@ -577,11 +953,13 @@
       if (ozet !== sonOzet) { sonOzet = ozet; ust({ tip: 'durum', yazi: ozet }); }
       bitikSayac = bitti ? bitikSayac + 1 : 0;
       if (bitikSayac < 2) return; // ~4 sn bitmiş kalsın
+      if (Date.now() - tiklamaZamani < 8000) return;
 
       const uyar = (yazi) => {
         if (Date.now() - uyariZamani < 15000) return;
+        const ilk = uyariZamani === 0;
         uyariZamani = Date.now();
-        ust({ tip: 'uyari', yazi });
+        ust({ tip: 'uyari', yazi, ilk, metin: soruMetni() });
       };
 
       if (soruSlayti()) { uyar('Soru var, cevap bekleniyor'); return; }
@@ -592,10 +970,11 @@
         ileriSayac++;
         ust({ tip: 'durum', yazi: 'Sonraki slayt' });
         ileri.click();
+        tiklamaZamani = Date.now();
         bitikSayac = 0;
         return;
       }
-      if (ileri) { if (!bittiGonderildi) { bittiGonderildi = true; ust({ tip: 'bitti' }); } return; }
+      if (ileri) { bittiGonder(); return; }
 
       const dugmeler = slaytDugmeleri();
       const ad = (b) => ((b.getAttribute('aria-label') || '') + ' ' + (b.innerText || '')).toLocaleLowerCase('tr');
@@ -609,7 +988,7 @@
 
       // Ne sonraki ne düğme var: içerik sonu
       // İçerik sonu: yalnızca bu slayt gerçekten oynadıysa (açılışta takılı kalan eski durumla geçme)
-      if (bitikSayac === 2 && oynadi) ust({ tip: 'bitti' });
+      if (oynadi) bittiGonder();
     }, 2000);
   }
 })();
