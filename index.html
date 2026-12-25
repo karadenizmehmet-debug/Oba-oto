@@ -56,6 +56,35 @@
   .gizli { display: none; }
   footer { text-align: center; color: var(--soluk); font-size: 12px; padding: 20px; }
   ul { margin: 0; padding-left: 18px; color: var(--soluk); font-size: 14px; }
+/* ===== iPhone tarzı görünüm: zaman çizgisi · Mehmet Karadeniz, 2026-2027 =====
+   Yalnız görünüm katmanı; yukarıdaki kuralları ezer, işlevlere dokunmaz. */
+:root { --bg:#fff; --kart:#fff; --yazi:#0b1f1c; --soluk:#55706b; --ana:#00796b; --ana-yazi:#fff; --cizgi:#d5e5e1; --uyari:#a14a00; }
+  [data-tema="gece"] { --bg:#04110f; --kart:#0d1f1c; --yazi:#eafaf6; --soluk:#93b0aa; --ana:#26c2ab; --ana-yazi:#02211c; --cizgi:#1d3a35; --uyari:#ffb35c; }
+  body { font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,Roboto,"Segoe UI",system-ui,sans-serif; -webkit-font-smoothing:antialiased; }
+  header { position:relative; background:linear-gradient(160deg,#00a58d,#005e70); color:#fff; border:0; align-items:flex-start; gap:10px; padding:calc(20px + env(safe-area-inset-top)) 20px 74px; }
+  header h1 { font-size:36px; font-weight:800; letter-spacing:-1.1px; line-height:1.05; }
+  header h1 small { display:block; margin:6px 0 0; color:rgba(255,255,255,.86); font-size:15px; letter-spacing:0; }
+  .ikon { border:0; background:rgba(255,255,255,.2); color:#fff; width:38px; min-width:38px; height:38px; padding:0; border-radius:50%; display:grid; place-items:center; }
+#tema{font-size:0!important;position:relative}#tema::before{content:"";position:absolute;inset:0;margin:auto;width:18px;height:18px;background:currentColor;-webkit-mask:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22black%22 stroke-width=%221.9%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z%22/%3E%3C/svg%3E') center/contain no-repeat;mask:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22black%22 stroke-width=%221.9%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z%22/%3E%3C/svg%3E') center/contain no-repeat}
+[data-tema="gece"] #tema{font-size:0!important;position:relative}[data-tema="gece"] #tema::before{content:"";position:absolute;inset:0;margin:auto;width:19px;height:19px;background:currentColor;-webkit-mask:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22black%22 stroke-width=%221.9%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Ccircle cx=%2212%22 cy=%2212%22 r=%224%22/%3E%3Cpath d=%22M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4%22/%3E%3C/svg%3E') center/contain no-repeat;mask:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22black%22 stroke-width=%221.9%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Ccircle cx=%2212%22 cy=%2212%22 r=%224%22/%3E%3Cpath d=%22M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4%22/%3E%3C/svg%3E') center/contain no-repeat}
+#paylas{font-size:0!important;position:relative}#paylas::before{content:"";position:absolute;inset:0;margin:auto;width:18px;height:18px;background:currentColor;-webkit-mask:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22black%22 stroke-width=%221.9%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M12 15V3M8 6.5 12 3l4 3.5%22/%3E%3Cpath d=%22M8 10H6a1.6 1.6 0 0 0-1.6 1.6v7.8A1.6 1.6 0 0 0 6 21h12a1.6 1.6 0 0 0 1.6-1.6v-7.8A1.6 1.6 0 0 0 18 10h-2%22/%3E%3C/svg%3E') center/contain no-repeat;mask:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22black%22 stroke-width=%221.9%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M12 15V3M8 6.5 12 3l4 3.5%22/%3E%3Cpath d=%22M8 10H6a1.6 1.6 0 0 0-1.6 1.6v7.8A1.6 1.6 0 0 0 6 21h12a1.6 1.6 0 0 0 1.6-1.6v-7.8A1.6 1.6 0 0 0 18 10h-2%22/%3E%3C/svg%3E') center/contain no-repeat}
+  main { position:relative; z-index:6; margin-top:-46px; background:var(--bg); border-radius:32px 32px 0 0; padding:20px 20px 30px; }
+  .sekme { gap:0; background:rgba(0,110,96,.1); border-radius:14px; padding:3px; margin-bottom:26px; }
+  .sekme button { border:0; background:none; border-radius:11px; font-weight:600; padding:9px; }
+  .sekme button.secili { background:var(--kart); color:var(--yazi); box-shadow:0 2px 8px rgba(0,50,44,.18); }
+  [data-tema="gece"] .sekme { background:#11302b; } [data-tema="gece"] .sekme button.secili { background:#2a5a52; }
+  /* İmza: adımlar tek bir zaman çizgisinde birbirine bağlanır */
+  .adim { position:relative; background:none; border:0; border-radius:0; padding:0 0 28px; margin:0; gap:16px; }
+  .adim:not(:last-child)::before { content:""; position:absolute; left:18px; top:40px; bottom:4px; width:2px; border-radius:2px; background:var(--cizgi); }
+  .no { width:38px; height:38px; font-size:17px; background:rgba(0,140,122,.14); color:var(--ana); }
+  .adim:first-child .no { background:var(--ana); color:var(--ana-yazi); }
+  .adim h2 { font-size:20px; letter-spacing:-.4px; margin:5px 0 4px; }
+  .adim p, ul { font-size:16px; }
+  .adim p { margin-bottom:12px; }
+  .btn { border-radius:999px; padding:12px 20px; font-size:16px; margin:0 6px 6px 0; }
+  .btn.ikincil { border:0; background:rgba(0,140,122,.13); color:var(--ana); }
+  .not { font-size:14px; line-height:1.45; }
+  button { font-family:inherit; }
 </style>
 </head>
 <body>
@@ -67,8 +96,8 @@
 
 <main>
   <div class="sekme">
-    <button id="s-tel">📱 Telefon</button>
-    <button id="s-pc">💻 Bilgisayar</button>
+    <button id="s-tel">Telefon</button>
+    <button id="s-pc">Bilgisayar</button>
   </div>
 
   <!-- TELEFON -->
@@ -100,7 +129,7 @@
     <div class="adim"><div class="no">5</div><div>
       <h2>Sesi ve titreşimi dene</h2>
       <p>Soru gelince böyle uyaracak. Telefon sessizdeyse yalnızca titrer.</p>
-      <button class="btn ikincil test">🔔 Uyarıyı dene</button>
+      <button class="btn ikincil test">Uyarıyı dene</button>
     </div></div>
 
     <div class="adim"><div class="no">6</div><div>
@@ -134,7 +163,7 @@
     <div class="adim"><div class="no">3</div><div>
       <h2>Sesi dene</h2>
       <p>Soru gelince böyle uyaracak.</p>
-      <button class="btn ikincil test">🔔 Uyarıyı dene</button>
+      <button class="btn ikincil test">Uyarıyı dene</button>
     </div></div>
 
     <div class="adim"><div class="no">4</div><div>
@@ -167,7 +196,7 @@
 <footer>© Mehmet Karadeniz, 2026-2027</footer>
 
 <script>
-  const SURUM = 'v1.23';
+  const SURUM = 'v1.24';
   document.getElementById('surum').textContent = SURUM;
 
   // Tema
