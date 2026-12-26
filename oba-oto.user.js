@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ÖBA Otomatik İlerle
 // @namespace    mehmetkaradeniz
-// @version      1.24.1
+// @version      1.24.2
 // @description  Video bitince listedeki sıradaki bölümü açar, soru gelince sesli uyarır.
 // @author       Mehmet Karadeniz, 2026-2027
 // @match        https://*.oba.gov.tr/*
@@ -23,7 +23,7 @@
     return;
   }
 
-  const SURUM = 'v1.24.1';
+  const SURUM = 'v1.24.2';
   const ANAHTAR = 'obaOtoIlerleAcik';
   const DUGME_METNI = /^\s*(sonraki|ileri|devam|devam et|next)\b/i;
   // Bölüm bağlantıları süre içerir: "Bölüm 1 (12dk 28sn)"

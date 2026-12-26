@@ -85,6 +85,10 @@
   .btn.ikincil { border:0; background:rgba(0,140,122,.13); color:var(--ana); }
   .not { font-size:14px; line-height:1.45; }
   button { font-family:inherit; }
+  /* ===== Oynatıcı: video biter, sıradaki kendiliğinden açılır · Mehmet Karadeniz, 2026-2027 ===== */
+  header { padding-bottom:58px; } .oynat { display:block; width:100%; margin:-4px 0 22px; }
+  .bilgi { background:rgba(0,140,122,.09); border-radius:24px; padding:0 18px; } .bilgi summary { list-style:none; cursor:pointer; min-height:58px; display:flex; align-items:center; justify-content:space-between; font-size:18px; font-weight:700; } .bilgi summary::-webkit-details-marker { display:none; }
+  .bilgi summary::after { content:""; width:9px; height:9px; border-right:2.5px solid var(--ana); border-bottom:2.5px solid var(--ana); transform:rotate(45deg); margin-right:4px; } .bilgi[open] summary::after { transform:rotate(-135deg); } .bilgi>div { padding-bottom:18px; }
 </style>
 </head>
 <body>
@@ -95,6 +99,7 @@
 </header>
 
 <main>
+  <svg class="oynat" viewBox="0 0 350 128" aria-hidden="true"><g font-family="inherit"><rect x="0" y="14" width="96" height="66" rx="14" fill="#00796b" opacity=".28"/><path d="m36 47 8 8 16-17" fill="none" stroke="#00796b" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><rect x="254" y="14" width="96" height="66" rx="14" fill="#00796b" opacity=".16"/><path d="M294 36v22l18-11z" fill="#00796b" opacity=".5"/><rect x="106" y="0" width="138" height="94" rx="20" fill="#00796b"/><path d="M162 28v38l33-19z" fill="#fff"/><rect x="120" y="78" width="110" height="5" rx="2.5" fill="#fff" opacity=".35"/><rect x="120" y="78" width="84" height="5" rx="2.5" fill="#fff"/><path d="M48 104h246m-10-8 10 8-10 8" fill="none" stroke="#00a58d" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="1 0"/></g></svg>
   <div class="sekme">
     <button id="s-tel">Telefon</button>
     <button id="s-pc">Bilgisayar</button>
@@ -177,8 +182,7 @@
     </div></div>
   </section>
 
-  <div class="adim"><div class="no">i</div><div>
-    <h2>Ne yapar, ne yapmaz</h2>
+  <details class="bilgi"><summary>Ne yapar, ne yapmaz</summary><div>
     <ul>
       <li>Video bitince listedeki sıradaki bölümü açar.</li>
       <li>Soru gelince durur, cevap verilene kadar 5 sn'de bir öter ve titretir.</li>
@@ -190,13 +194,13 @@
       <li>Etkileşimli (Storyline) içerikte slayt bitince SONRAKİ düğmesine basar; çok seçenekli etkileşimleri sana bırakır.</li>
       <li>Videoyu hızlandırmaz, atlamaz, soruları cevaplamaz.</li>
     </ul>
-  </div></div>
+  </div></details>
 </main>
 
 <footer>© Mehmet Karadeniz, 2026-2027</footer>
 
 <script>
-  const SURUM = 'v1.24.1';
+  const SURUM = 'v1.24.2';
   document.getElementById('surum').textContent = SURUM;
 
   // Tema
